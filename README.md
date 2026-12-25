@@ -2,10 +2,11 @@
 
 Janelinha leve para **League of Legends** que:
 
-- ✅ **Aceita a fila sozinha** (com atraso opcional em segundos)
+- ✅ **Aceita a fila sozinha** (com atraso opcional de até 8 segundos)
 - 🚫 **Bane automaticamente** o campeão que você escolher
 - 🎯 **Escolhe seu campeão** por ordem de prioridade
 - 🧭 Tudo **por rota**: Topo, Selva, Meio, Atirador, Suporte e Geral — nada de pegar Zed quando cair de atirador
+- 🔔 **Som por evento**: fila aceita, ban feito, pick feito e quando precisa de você (sons do Windows ou seu próprio .wav/.mp3)
 
 ![LoL Auto](docs/screenshot.png)
 
@@ -28,6 +29,7 @@ As opções ficam salvas em `settings.json`, ao lado do script.
 |---|---|
 | Fila encontrada | Aceita (depois do atraso, se configurado). Se você recusou manualmente, não aceita por cima. |
 | Sua vez de banir | Bane o campeão da sua rota. Se a rota estiver sem ban, usa o ban de **Geral**. |
+| O cliente não confirma o ban | Tenta de novo a cada segundo e só avisa que baniu quando o cliente confirmar. |
 | Aliado marcou o campeão que você ia banir | Não bane e avisa no histórico. |
 | Antes da sua vez de escolher | Deixa marcado (hover) o primeiro campeão disponível da sua lista. |
 | Sua vez de escolher | Confirma o pick (desligue **Confirmar sozinho** para só marcar). |

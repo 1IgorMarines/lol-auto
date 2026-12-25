@@ -24,7 +24,7 @@ $Roles = [ordered]@{ top = 'Topo'; jungle = 'Selva'; middle = 'Meio'; bottom = '
 $S = @{
     auth = $null; handled = @(); lastHover = 0; lastPhase = ''; map = @{}; rcSeen = $null
     busy = $false; waiting = $false; lastErr = ''; loading = $false; editRole = 'any'; curRole = ''; noPickMsg = ''
-    cfg = $null
+    cfg = $null; banTry = $null; pickTry = $null; player = $null
 }
 
 # ------------------------------------------------------------ LCU
@@ -79,7 +79,7 @@ function Find-Champ([string]$name) {
 
 # ------------------------------------------------------------ Configurações
 function New-DefaultCfg {
-    $c = @{ accept = $true; delay = 0; ban = $true; pick = $false; lock = $true; roles = @{} }
+    $c = @{ accept = $true; delay = 0; ban = $true; pick = $false; lock = $true; roles = @{}; sounds = @{ accept = 'beep'; ban = 'beep'; pick = 'beep'; alert = 'none' } }
     foreach ($r in $Roles.Keys) { $c.roles[$r] = @{ ban = ''; picks = @('', '', '') } }
     $c.roles.any.ban = 'Diana'
     return $c
@@ -90,6 +90,7 @@ function Load-Cfg {
     if (-not (Test-Path $SettingsPath)) { return $c }
     try { $o = Get-Content $SettingsPath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { return $c }
     foreach ($k in 'accept', 'delay', 'ban', 'pick', 'lock') { if ($null -ne $o.$k) { $c[$k] = $o.$k } }
+    foreach ($k in @($c.sounds.Keys)) { if ($o.sounds.$k) { $c.sounds[$k] = [string]$o.sounds.$k } }
     if ($o.roles) {
         foreach ($r in $Roles.Keys) {
             $ro = $o.roles.$r
@@ -130,7 +131,7 @@ function Sz($w, $h) { New-Object Drawing.Size($w, $h) }
 
 $form = New-Object Windows.Forms.Form
 $form.Text = 'LoL Auto'
-$form.ClientSize = Sz 340 560
+$form.ClientSize = Sz 340 652
 $form.FormBorderStyle = 'FixedSingle'
 $form.MaximizeBox = $false
 $form.StartPosition = 'CenterScreen'
@@ -143,7 +144,7 @@ $lblRole = New-Ctl Label @{ Location = (Pt 10 30); Size = (Sz 320 18); Text = 'S
 $gAccept = New-Ctl GroupBox @{ Location = (Pt 10 52); Size = (Sz 320 55); Text = 'Aceitar fila' } $form
 $chkAccept = New-Ctl CheckBox @{ Location = (Pt 12 22); Size = (Sz 90 22); Text = 'Ativado' } $gAccept
 New-Ctl Label @{ Location = (Pt 150 25); Size = (Sz 80 20); Text = 'Atraso (s):' } $gAccept | Out-Null
-$numDelay = New-Ctl NumericUpDown @{ Location = (Pt 230 22); Size = (Sz 70 22); Minimum = 0; Maximum = 10 } $gAccept
+$numDelay = New-Ctl NumericUpDown @{ Location = (Pt 230 22); Size = (Sz 70 22); Minimum = 0; Maximum = 8 } $gAccept
 
 # Pick e ban por rota
 $gRole = New-Ctl GroupBox @{ Location = (Pt 10 114); Size = (Sz 320 260); Text = 'Pick e ban por rota' } $form
@@ -170,10 +171,79 @@ for ($i = 0; $i -lt 3; $i++) {
 New-Ctl Label @{ Location = (Pt 12 208); Size = (Sz 300 46); ForeColor = [Drawing.Color]::DimGray; Font = (New-Object Drawing.Font('Segoe UI', 8));
     Text = "Clique numa rota para editar. Rota sem pick configurado = não escolhe nada. Ban vazio na rota usa o ban de 'Geral'. 'Geral' vale para filas sem rota." } $gRole | Out-Null
 
-$txtLog = New-Ctl TextBox @{ Location = (Pt 10 382); Size = (Sz 320 170); Multiline = $true; ReadOnly = $true; ScrollBars = 'Vertical'; BackColor = [Drawing.Color]::White } $form
+# Sons por evento
+$SoundEvents = [ordered]@{ accept = 'Fila aceita'; ban = 'Ban feito'; pick = 'Pick feito'; alert = 'Precisa de você' }
+$PickFile = 'Escolher arquivo...'
+$SoundList = [ordered]@{ 'Bipe padrão' = 'beep'; 'Sem som' = 'none' }
+$media = Join-Path $env:windir 'Media'
+foreach ($p in @(@('Tada', 'tada.wav'), @('Sininhos', 'chimes.wav'), @('Ding', 'ding.wav'), @('Notificação', 'notify.wav'), @('Mensagem', 'Windows Notify Messaging.wav'),
+        @('Alarme 1', 'Alarm01.wav'), @('Alarme 2', 'Alarm02.wav'), @('Alarme 3', 'Alarm03.wav'), @('Toque 1', 'Ring01.wav'), @('Toque 2', 'Ring02.wav'), @('Toque 3', 'Ring03.wav'))) {
+    $full = Join-Path $media $p[1]
+    if (Test-Path $full) { $SoundList[$p[0]] = $full }
+}
+$gSound = New-Ctl GroupBox @{ Location = (Pt 10 382); Size = (Sz 320 136); Text = 'Sons' } $form
+$cbSound = @{}
+$y = 20
+foreach ($ev in $SoundEvents.Keys) {
+    New-Ctl Label @{ Location = (Pt 12 ($y + 3)); Size = (Sz 98 20); Text = "$($SoundEvents[$ev]):" } $gSound | Out-Null
+    $cbSound[$ev] = New-Ctl ComboBox @{ Location = (Pt 110 $y); Size = (Sz 135 22); DropDownStyle = 'DropDownList'; Tag = $ev } $gSound
+    $bt = New-Ctl Button @{ Location = (Pt 250 ($y - 1)); Size = (Sz 55 24); Text = 'Ouvir'; Tag = $ev } $gSound
+    $bt.Add_Click({ param($sender, $e) Play-Sound $sender.Tag })
+    $y += 28
+}
+
+$txtLog = New-Ctl TextBox @{ Location = (Pt 10 526); Size = (Sz 320 118); Multiline = $true; ReadOnly = $true; ScrollBars = 'Vertical'; BackColor = [Drawing.Color]::White } $form
 
 function Write-Log($msg) {
     $txtLog.AppendText(("[{0}] {1}" -f (Get-Date -Format 'HH:mm:ss'), $msg) + "`r`n")
+}
+
+# ------------------------------------------------------------ Sons
+function Play-Sound($ev) {
+    $snd = [string]$S.cfg.sounds[$ev]
+    $freq = @{ accept = 880; ban = 660; pick = 990; alert = 440 }[$ev]
+    if ($snd -eq 'none') { return }
+    # Um som com problema nunca pode atrapalhar o aceitar/banir
+    try {
+        if ($snd -eq 'beep' -or -not (Test-Path -LiteralPath $snd)) { [Console]::Beep($freq, 150); return }
+        if ($S.player) { $S.player.Stop(); $S.player = $null }
+        if ([IO.Path]::GetExtension($snd) -eq '.wav') {
+            $S.player = New-Object Media.SoundPlayer($snd)
+            $S.player.Play()
+        }
+        else {
+            Add-Type -AssemblyName PresentationCore
+            $S.player = New-Object Windows.Media.MediaPlayer
+            $S.player.Open([Uri]$snd)
+            $S.player.Play()
+        }
+    } catch { try { [Console]::Beep($freq, 150) } catch { } }
+}
+
+# Preenche a lista de sons de um evento e seleciona o que está salvo
+function Show-Sound($ev) {
+    $was = $S.loading; $S.loading = $true
+    $cb = $cbSound[$ev]; $cur = [string]$S.cfg.sounds[$ev]
+    $cb.Items.Clear(); $sel = $null
+    foreach ($n in $SoundList.Keys) { [void]$cb.Items.Add($n); if ($SoundList[$n] -eq $cur) { $sel = $n } }
+    if (-not $sel) { $sel = "Meu: $([IO.Path]::GetFileName($cur))"; [void]$cb.Items.Add($sel) }
+    [void]$cb.Items.Add($PickFile)
+    $cb.SelectedItem = $sel
+    $S.loading = $was
+}
+
+function Set-Sound($ev) {
+    if ($S.loading) { return }
+    $sel = [string]$cbSound[$ev].SelectedItem
+    if ($sel -eq $PickFile) {
+        $dlg = New-Object Windows.Forms.OpenFileDialog
+        $dlg.Filter = 'Áudio (*.wav;*.mp3)|*.wav;*.mp3'
+        $dlg.Title = "Som para: $($SoundEvents[$ev])"
+        if ($dlg.ShowDialog($form) -eq 'OK') { $S.cfg.sounds[$ev] = $dlg.FileName }
+        Show-Sound $ev
+    }
+    elseif ($SoundList.Contains($sel)) { $S.cfg.sounds[$ev] = $SoundList[$sel] }
+    Save-Cfg
 }
 
 # Mostra nos campos a configuração da rota escolhida
@@ -227,6 +297,17 @@ function Invoke-ChampSelect {
     foreach ($group in $sess.actions) {
         foreach ($a in $group) {
             if ($a.completed -and $a.championId -gt 0) { $taken[[int]$a.championId] = $true }
+            # Só anuncia ban/pick depois que o cliente mostra a ação como concluída
+            if ($a.completed -and $a.actorCellId -eq $me) {
+                if ($S.banTry -and $S.banTry.id -eq $a.id) {
+                    if ([int]$a.championId -eq $S.banTry.champ) { Write-Log "$($S.banTry.name) BANIDO(A)!"; Play-Sound 'ban' }
+                    $S.banTry = $null
+                }
+                if ($S.pickTry -and $S.pickTry.id -eq $a.id) {
+                    if ([int]$a.championId -eq $S.pickTry.champ) { Write-Log "$($S.pickTry.name) CONFIRMADO(A)!"; Play-Sound 'pick' }
+                    $S.pickTry = $null
+                }
+            }
             if ($a.actorCellId -ne $me -or $a.completed) { continue }
             if ($a.type -eq 'ban' -and $a.isInProgress) { $banAction = $a }
             if ($a.type -eq 'pick') { $pickAction = $a }
@@ -245,19 +326,24 @@ function Invoke-ChampSelect {
     if ($banAction -and $chkBan.Checked -and $timerPhase -ne 'PLANNING' -and $S.handled -notcontains "ban$($banAction.id)") {
         $banName = if ($rc.ban) { $rc.ban } else { $S.cfg.roles.any.ban }
         $c = Find-Champ $banName
-        if (-not $c) { Write-Log "Ban não configurado ou inválido: '$banName'"; $S.handled += "ban$($banAction.id)"; return }
+        if (-not $c) { Write-Log "Ban não configurado ou inválido: '$banName'"; Play-Sound 'alert'; $S.handled += "ban$($banAction.id)"; return }
         $id = [int]$c.id
         if ($allyWants[$id]) {
-            Write-Log "Aliado quer jogar de $($c.name). Ban automático cancelado."
+            Write-Log "Aliado quer jogar de $($c.name). Ban automático cancelado."; Play-Sound 'alert'
             $S.handled += "ban$($banAction.id)"; return
         }
         $bannable = @(Get-LcuIds '/lol-champ-select/v1/bannable-champion-ids')
         # Na ranqueada essa lista às vezes vem só [-1]; nesse caso confia no que já foi banido/escolhido
         $listOk = $bannable.Count -gt 5
         if (($listOk -and $bannable -notcontains $id) -or $taken[$id]) {
-            Write-Log "$($c.name) já banido(a) ou indisponível. Bana manualmente."
+            Write-Log "$($c.name) já banido(a) ou indisponível. Bana manualmente."; Play-Sound 'alert'
             $S.handled += "ban$($banAction.id)"; return
         }
+        # Repete a cada segundo até o cliente confirmar o ban
+        if (-not $S.banTry -or $S.banTry.id -ne $banAction.id) { $S.banTry = @{ id = $banAction.id; count = 0 } }
+        $S.banTry.champ = $id; $S.banTry.name = $c.name; $S.banTry.count++
+        if ($S.banTry.count -eq 2) { Write-Log 'O cliente ainda não confirmou o ban, tentando de novo...' }
+        if ($S.banTry.count -eq 6) { Write-Log 'Ban não confirmado. Bana manualmente se der.'; Play-Sound 'alert' }
         $path = "/lol-champ-select/v1/session/actions/$($banAction.id)"
         try {
             Invoke-Lcu 'PATCH' $path @{ championId = $id; completed = $true } | Out-Null
@@ -268,9 +354,6 @@ function Invoke-ChampSelect {
             Invoke-Lcu 'PATCH' $path @{ championId = $id } | Out-Null
             Invoke-Lcu 'POST' "$path/complete" | Out-Null
         }
-        $S.handled += "ban$($banAction.id)"
-        Write-Log "$($c.name) BANIDO(A)!"
-        [Console]::Beep(660, 150)
         return
     }
 
@@ -279,22 +362,20 @@ function Invoke-ChampSelect {
     if ($S.handled -contains "pick$($pickAction.id)") { return }
     $champs = @($rc.picks | ForEach-Object { Find-Champ $_ } | Where-Object { $_ })
     if (-not $champs.Count) {
-        if ($S.noPickMsg -ne $role) { Write-Log "Nenhum pick configurado para $($Roles[$role]). Escolha manualmente."; $S.noPickMsg = $role }
+        if ($S.noPickMsg -ne $role) { Write-Log "Nenhum pick configurado para $($Roles[$role]). Escolha manualmente."; Play-Sound 'alert'; $S.noPickMsg = $role }
         return
     }
 
     $pickable = @(Get-LcuIds '/lol-champ-select/v1/pickable-champion-ids')
     $choice = $champs | Where-Object { $pickable -contains $_.id -and -not $taken[[int]$_.id] -and -not $allyWants[[int]$_.id] } | Select-Object -First 1
     if (-not $choice) {
-        if ($S.lastHover -ne -1) { Write-Log 'Nenhum campeão da lista disponível. Escolha manualmente.'; $S.lastHover = -1 }
+        if ($S.lastHover -ne -1) { Write-Log 'Nenhum campeão da lista disponível. Escolha manualmente.'; Play-Sound 'alert'; $S.lastHover = -1 }
         return
     }
 
     if ($pickAction.isInProgress -and $chkLock.Checked) {
+        $S.pickTry = @{ id = $pickAction.id; champ = [int]$choice.id; name = $choice.name }
         Invoke-Lcu 'PATCH' "/lol-champ-select/v1/session/actions/$($pickAction.id)" @{ championId = [int]$choice.id; completed = $true } | Out-Null
-        $S.handled += "pick$($pickAction.id)"
-        Write-Log "$($choice.name) CONFIRMADO(A)!"
-        [Console]::Beep(990, 150)
     }
     elseif ([int]$pickAction.championId -ne [int]$choice.id -and $S.lastHover -ne [int]$choice.id) {
         try {
@@ -328,7 +409,7 @@ function Invoke-Step {
             $S.lastPhase = $phase
             Set-Status "Conectado - $phase" ([Drawing.Color]::Green)
             if ($phase -ne 'ChampSelect') {
-                $S.handled = @(); $S.lastHover = 0; $S.curRole = ''; $S.noPickMsg = ''; $S.lastErr = ''
+                $S.handled = @(); $S.lastHover = 0; $S.curRole = ''; $S.noPickMsg = ''; $S.lastErr = ''; $S.banTry = $null; $S.pickTry = $null
                 $lblRole.Text = 'Sua rota: -'
             }
             if ($phase -ne 'ReadyCheck') { $S.rcSeen = $null }
@@ -341,7 +422,7 @@ function Invoke-Step {
                 if ($rc.playerResponse -eq 'None') {
                     Invoke-Lcu 'POST' '/lol-matchmaking/v1/ready-check/accept' | Out-Null
                     Write-Log 'Partida ACEITA!'
-                    [Console]::Beep(880, 150)
+                    Play-Sound 'accept'
                 }
             }
         }
@@ -364,15 +445,17 @@ function Invoke-Step {
 $S.cfg = Load-Cfg
 $S.loading = $true
 $chkAccept.Checked = [bool]$S.cfg.accept
-$numDelay.Value = [int]$S.cfg.delay
+$numDelay.Value = [Math]::Max(0, [Math]::Min(8, [int]$S.cfg.delay))
 $chkBan.Checked = [bool]$S.cfg.ban
 $chkPick.Checked = [bool]$S.cfg.pick
 $chkLock.Checked = [bool]$S.cfg.lock
+foreach ($ev in $SoundEvents.Keys) { Show-Sound $ev }
 $S.loading = $false
 Show-Role 'any'
 
 foreach ($c in @($chkAccept, $chkBan, $chkPick, $chkLock)) { $c.Add_CheckedChanged({ Save-Cfg }) }
 $numDelay.Add_ValueChanged({ Save-Cfg })
+foreach ($cb in $cbSound.Values) { $cb.Add_SelectedIndexChanged({ param($sender, $e) Set-Sound $sender.Tag }) }
 foreach ($cb in @($cbBan) + $cbPick) { $cb.Add_TextChanged({ Save-Cfg }) }
 foreach ($rb in $rbRole.Values) {
     $rb.Add_CheckedChanged({ param($sender, $e) if ($sender.Checked -and -not $S.loading) { Show-Role $sender.Tag } })
